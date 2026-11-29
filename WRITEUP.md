@@ -75,11 +75,10 @@ latency of 0–400 ms, and a mid-episode displacement of the target of 2–6 cm.
 
 Findings that hold on both checkpoints:
 
-1. **Temporal ensembling makes ACT insensitive to latency** up to 400 ms. From 0 to 400 ms its
-   success changes by −3.0 points (official) and +2.5 points (ours), and the 95% intervals exclude
-   a drop of more than 6.2 points. It copes with a moved target little better than full-chunk
-   execution: +6.5 and +2.5 points at 6 cm (n.s.), and the intervals exclude a gain of more than
-   13.4 points.
+1. **Default temporal ensembling with a stationary cube.** Increasing observation delay from
+   0 to 400 ms changed success by −3.0 points on the released model and +2.5 on the retrained model.
+   In separate zero-delay trials with a 6 cm move, default ensembling exceeded full chunks by 6.5
+   and 2.5 points, respectively. The paired tests did not detect a difference in either comparison.
 2. **Replanning every 0.5 s is the only one of the five base modes that recovers from a 6 cm move.** On the same seeds it
    beats full chunk 97:11 and 106:10 (p < 1e-17). It also pays the largest latency penalty,
    −17 to −20 points at 400 ms (p < 1e-4). At 400 ms it falls below full chunk on our checkpoint
@@ -88,8 +87,8 @@ Findings that hold on both checkpoints:
 3. **Replanning every 0.2 s collapses to about 6%, and latency makes it better** (6–6.5% →
    20.5–26.5% at 200 ms, p < 1e-4 on both checkpoints).
 4. **Ensembling's lack of reactivity comes from its default weights.** Weighting recent predictions
-   (coefficient −0.05 instead of 0.01) raises success at 6 cm from 21–26.5% to 57.5–68% and keeps
-   the latency robustness. The estimated cost is 8–11 points of nominal success, which is not
+   (coefficient −0.05 instead of 0.01) raised transfer success after a 6 cm move by 31 points on the released model
+   and 47 on the retrained model. The estimated cost is 8–11 points of nominal success, which is not
    significant after the correction. The useful range is narrow: at c = −0.1 and −0.2, success
    without latency collapses to 23–25.5% and 1–3%.
 
@@ -108,7 +107,7 @@ level on ours. That difference does not survive the correction.
   - joint speed is about 40% of full chunk;
   - path efficiency (net displacement / path length) is 0.10–0.15, against 0.53–0.59;
   - direction reversals are 50% more frequent;
-  - at 1.5 s the gripper is 0.34–0.35 m from the cube (median), slightly farther away than at the
+  - at step 150 (3.0 s) the gripper is 0.34–0.35 m from the cube (median), slightly farther away than at the
     start (0.33 m).
 
   Re-anchoring a new chunk on the current state every 10 steps keeps restarting the reach. The
@@ -133,7 +132,7 @@ level on ours. That difference does not survive the correction.
 
   - Favoring recent predictions restores reactivity: 21–26.5% → 57.5–68% at 6 cm
     (p < 1e-9, both models).
-  - It keeps the latency robustness (400 ms: +3.5 and +3.0 points against the default, n.s.).
+  - In a separate 400 ms test with a stationary cube, success differed from default by +3.5 and +3.0 points, respectively. The paired tests did not establish equivalence.
   - It costs an estimated 8–11 points nominally (p = 0.012 and 0.072, neither significant after
     the correction).
   - At c = −0.05, ensembling beats replan 25 under 400 ms latency (143 vs 116 and 160 vs 108
@@ -149,9 +148,9 @@ level on ours. That difference does not survive the correction.
     6 cm: p < 1e-15 on both checkpoints); other values in that range were not tested.
   - **At c = −0.2 the arm stalls; it does not dither.** Trajectories logged over 50 seeds per model
     show that without latency the arm moves at 14–15% of default ensembling's joint speed. It
-    reverses direction rarely (0.02 of steps, against 0.17 for replan 10), and at 1.5 s the gripper
+    reverses direction rarely (0.02 of steps, against 0.17 for replan 10), and at step 150 (3.0 s) the gripper
     is still 0.34–0.35 m from the cube, where it started. With 400 ms latency, speed and approach
-    return to default levels (0.15–0.16 m at 1.5 s). Replan 10 and ensembling at −0.2 both execute
+    return to default levels (0.15–0.16 m at step 150 (3.0 s)). Replan 10 and ensembling at −0.2 both execute
     only the start of freshly predicted chunks. Averaging removes replan 10's back-and-forth but not
     its lack of progress.
 
@@ -165,7 +164,13 @@ level on ours. That difference does not survive the correction.
 - The ensembling coefficient was tested at five values (0.01, 0, −0.05, −0.1, −0.2), so the best
   value is not known.
 
-## Next steps
+## Study closeout
+
+The final [96-episode diagnostic](results/disagreement/README.md) tested whether the policy's own
+prediction disagreement could trigger a change of weights. The calibrated threshold detected
+0 of 16 held-out moves on each checkpoint within 400 ms. The study ended at this diagnostic.
+
+## Possible future work
 
 - Tune the ensembling coefficient per task, or make it adaptive: favor recent predictions only
   when the observation changes unexpectedly.

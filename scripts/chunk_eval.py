@@ -24,6 +24,7 @@ import json
 import os
 import time
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from multiprocessing import get_context
@@ -117,7 +118,8 @@ class ChunkExecutor(PreTrainedPolicy):
     config_class = ACTConfig
     name = "act_chunk_executor"
 
-    def __init__(self, policy: PreTrainedPolicy, mode: str, delay: int = 0, k: int | None = None, te_coeff: float = 0.01):
+    def __init__(self, policy: PreTrainedPolicy, mode: str, delay: int = 0, k: int | None = None,
+                 te_coeff: float = 0.01, on_disagreement: Callable[[int, list[float | None]], None] | None = None):
         super().__init__(policy.config)
         horizon = policy.config.chunk_size
         if mode not in ("full", "replan", "te"):
@@ -126,6 +128,9 @@ class ChunkExecutor(PreTrainedPolicy):
             raise ValueError(f"delay must be in [0, {horizon}), got {delay}")
         if mode == "replan" and (k is None or k < 1 or delay + k > horizon):
             raise ValueError(f"replan needs 1 <= k <= {horizon - delay}, got k={k}")
+        if on_disagreement is not None and (mode != "te" or horizon - delay < 2):
+            raise ValueError("disagreement needs temporal ensembling with overlapping predictions")
+        self.on_disagreement = on_disagreement
         self.policy = policy
         self.mode, self.delay, self.k, self.te_coeff, self.horizon = mode, delay, k, te_coeff, horizon
         self.n_predictions = 0
@@ -159,7 +164,18 @@ class ChunkExecutor(PreTrainedPolicy):
         self.history.append((self.t, batch))
         if self.mode == "te":
             chunk, offset = self._predict()
-            action = self.ensembler.update(chunk[:, offset : offset + self.horizon - self.delay])
+            aligned = chunk[:, offset : offset + self.horizon - self.delay]
+            if self.on_disagreement is not None:
+                # Before update(), slot zero is the OLD ensemble for the action due now.
+                # Both targets are in the checkpoint's normalized action space.
+                old = self.ensembler.ensembled_actions
+                if old is None:
+                    scores = [None] * len(chunk)
+                else:
+                    delta = aligned[:, 0, 7:13] - old[:, 0, 7:13]  # six right-arm joints
+                    scores = delta.square().mean(dim=-1).sqrt().tolist()
+                self.on_disagreement(self.t, scores)
+            action = self.ensembler.update(aligned)
         else:
             if not self.queue:
                 chunk, offset = self._predict()
@@ -252,6 +268,13 @@ class CubeDisplacement(gym.Wrapper):
         self.records.append(self._episode)
         return obs, info
 
+    def record_disagreement(self, step: int, score: float | None) -> None:
+        if self._episode is not None:
+            trace = self._episode.setdefault("disagreement", [])
+            if step != self._t or step != len(trace):
+                raise RuntimeError("prediction and episode clocks disagree")
+            trace.append(None if score is None else round(score, 6))
+
     def step(self, action):
         ep = self._episode
         if ep is not None and ep["t_move"] is not None and self._t == ep["t_move"]:
@@ -268,6 +291,8 @@ class CubeDisplacement(gym.Wrapper):
                 ep["first_step_at_reward"].setdefault(str(level), self._t)
             if self.log_steps and self._t <= self.log_steps and not (terminated or truncated):
                 ep["trajectory"].append(self._log_row())
+            if terminated or truncated:
+                self._episode = None  # disregard frozen/padded vector steps after this episode
         return obs, reward, terminated, truncated, info
 
 
@@ -325,7 +350,13 @@ def run_task(task: dict) -> dict:
     vec = make_env(env_cfg, n_envs=task["n_envs"], use_async_envs=False)[env_cfg.type][0]
     vec.envs = [CubeDisplacement(e, cond.displacement_cm / 100.0, window=tuple(task['window']),
                                  log_steps=task.get('log_steps', 0)) for e in vec.envs]
-    executor = ChunkExecutor(policy, cond.mode, delay=cond.delay, k=cond.k, te_coeff=cond.te_coeff)
+
+    def record_disagreement(step: int, scores: list[float | None]) -> None:
+        for env, score in zip(vec.envs, scores, strict=True):
+            env.record_disagreement(step, score)
+
+    executor = ChunkExecutor(policy, cond.mode, delay=cond.delay, k=cond.k, te_coeff=cond.te_coeff,
+                             on_disagreement=record_disagreement if task.get("log_disagreement") else None)
     videos_dir = Path(task["out_path"]).with_suffix("") if task["n_videos"] else None
 
     start = time.time()
@@ -370,6 +401,8 @@ def run_task(task: dict) -> dict:
         "video_paths": info.get("video_paths", []),
         "episodes": episodes,
     }
+    if task.get("log_disagreement"):
+        result["disagreement_window"] = task["window"]
     out = Path(task["out_path"])
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
@@ -410,6 +443,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--videos-per-condition", type=int, default=0)
+    parser.add_argument("--log-disagreement", action="store_true",
+                        help="record normalized right-arm RMS of the new vs prior ensemble target at each TE step")
     parser.add_argument("--log-trajectory", type=int, default=0, metavar="N",
                         help="log right-arm joints and gripper-cube distance for the first N steps of each episode")
     parser.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True,
@@ -444,12 +479,23 @@ def main() -> None:
         if unknown:
             raise SystemExit(f"not in grid {args.grid}: {sorted(unknown)}")
         grid = [c for c in grid if c.name in args.only]
+    if args.log_disagreement and any(c.mode != "te" for c in grid):
+        raise SystemExit("--log-disagreement requires TE conditions; use --modes te or --only")
     tasks = []
     for cond in grid:
         for i, start in enumerate(range(seed_start, seed_stop, args.block)):
             n = min(args.block, seed_stop - start)
             out_path = args.out / cond.name / f"seeds_{start}-{start + n - 1}.json"
             if out_path.exists():
+                if args.log_disagreement:
+                    cached = json.loads(out_path.read_text())
+                    eps = cached["episodes"]
+                    if (cached.get("disagreement_window") != list(window)
+                            or cached["checkpoint"] != (args.checkpoint_label or args.checkpoint)
+                            or cached["condition"] != cond.name
+                            or [e["seed"] for e in eps] != list(range(start, start + n))
+                            or not all(e.get("disagreement") for e in eps)):
+                        raise SystemExit(f"incompatible cached disagreement block: {out_path}")
                 continue
             tasks.append(
                 {
@@ -464,6 +510,7 @@ def main() -> None:
                     "deterministic": args.deterministic,
                     "window": list(window),
                     "log_steps": args.log_trajectory,
+                    "log_disagreement": args.log_disagreement,
                     "out_path": str(out_path),
                 }
             )
@@ -480,6 +527,9 @@ def main() -> None:
         "torch": torch.__version__,
         "device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else args.device,
     }
+    if args.log_disagreement:
+        meta["log_disagreement"] = True
+        meta["conditions"] = [c.name for c in grid]
     try:
         import lerobot
 

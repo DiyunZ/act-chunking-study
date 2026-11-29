@@ -1,0 +1,25 @@
+{
+ "grid": "core",
+ "seeds": "2000:2024",
+ "deterministic": true,
+ "window": [
+  50,
+  75
+ ],
+ "modes": [
+  "full",
+  "replan50",
+  "replan25",
+  "replan10",
+  "te"
+ ],
+ "checkpoint": "ours100k",
+ "torch": "2.11.0",
+ "device_name": "mps",
+ "log_disagreement": true,
+ "conditions": [
+  "te_d00_m0",
+  "te_d00_m6"
+ ],
+ "lerobot": "0.6.2"
+}

@@ -44,7 +44,47 @@ def run(mode: str, delay: int, k: int | None = None, steps: int = 400) -> tuple[
     return actions, policy.seen
 
 
+def check_disagreement_trace() -> None:
+    # The current target changes across observations. Very large distractors check
+    # that left arm and gripper coordinates do not enter the score.
+    class ConflictingACT(FakeACT):
+        def predict_action_chunk(self, batch):
+            s = int(batch["t"])
+            chunk = torch.arange(s, s + H, dtype=torch.float64)[None, :, None].repeat(2, 1, 14)
+            chunk[:, :, :7] += 100 * s
+            chunk[:, :, 13] -= 100 * s
+            chunk[0, :, 7:13] += s
+            chunk[1, :, 7:13] -= 2 * s
+            return chunk
+
+    for delay in (0, 2):
+        records = []
+        observed = ChunkExecutor(ConflictingACT(), "te", delay=delay,
+                                 on_disagreement=lambda t, values: records.append((t, values)))
+        baseline = ChunkExecutor(ConflictingACT(), "te", delay=delay)
+        for _ in range(2):
+            observed.reset()
+            baseline.reset()
+            records.clear()
+            for t in range(H + 5):
+                batch = {"t": t}
+                assert torch.equal(observed.select_action(batch), baseline.select_action(batch))
+                step, scores = records[-1]
+                assert step == t
+                if t == 0:
+                    assert scores == [None, None]
+                    continue
+                valid = range(max(0, t - (H - delay - 1)), t)
+                weights = torch.exp(-0.01 * torch.arange(len(valid), dtype=torch.float64))
+                older = torch.tensor([max(0, i - delay) for i in valid], dtype=torch.float64)
+                diff = max(0, t - delay) - (weights @ older / weights.sum()).item()
+                torch.testing.assert_close(torch.tensor(scores), torch.tensor([diff, 2 * diff]),
+                                           rtol=1e-5, atol=1e-5)
+    print("disagreement matches an independent offline calculation; actions unchanged across resets")
+
+
 def main() -> None:
+    check_disagreement_trace()
     for mode, k in (("full", None), ("replan", 25), ("replan", 10), ("te", None)):
         for delay in (0, 2, 5, 10, 20):
             actions, seen = run(mode, delay, k)

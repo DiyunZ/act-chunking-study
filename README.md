@@ -12,12 +12,12 @@ explain the failure modes.
 
 ## Key findings (replicated on both checkpoints)
 
-- **Temporal ensembling** makes ACT insensitive to up to 400 ms of latency. With ACT's default
-  weights it is barely better than open-loop chunks when the target moves (+2.5 to +6.5 points,
-  not significant). The defaults favor old predictions; **weighting recent predictions instead
-  (coefficient −0.05) raises success after a 6 cm move from 21–26.5% to 57.5–68%** and keeps the
-  latency robustness, at an estimated cost of 8–11 points of nominal success (not significant
-  after correction). The useful range is narrow: at −0.1 and −0.2, success without latency
+- **Temporal ensembling.** After a 6 cm pre-grasp move at zero delay, weighting newer predictions
+  more heavily (coefficient −0.05) raised transfer success from 26.5% to 57.5% on the released
+  checkpoint and from 21% to 68% on the retrained checkpoint. With a stationary cube at 400 ms,
+  success was 71.5% and 80%, respectively. Under nominal conditions, success fell by 11 and 8
+  points relative to the default weights. Neither nominal difference survived correction.
+  The useful range is narrow: at −0.1 and −0.2, success without latency
   collapses to 23–25.5% and 1–3%. At −0.2 the arm stalls at about 15% of its normal joint speed, and
   400 ms of latency revives it.
 - **Replanning every 0.5 s** is the only one of the five base modes that recovers from a 6 cm move:
@@ -49,6 +49,8 @@ order.
 
 ![Success vs cube displacement](results/core/both/displacement.png)
 ![Success vs observation latency](results/core/both/delay.png)
+
+A [paired prediction-disagreement pilot](results/disagreement/README.md) tests whether ACT can detect a moved cube from its own predictions. Disagreement typically rose when the move became visible, but ordinary reaches also produced large peaks. The calibrated absolute threshold detected 0/16 held-out moves on each checkpoint.
 
 ## Baseline
 
