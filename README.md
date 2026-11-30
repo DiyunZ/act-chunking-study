@@ -1,12 +1,6 @@
 # ACT action chunking under delay and disturbance
 
-How should a learned robot policy execute its action chunks when observations arrive late, or the
-world changes mid-plan? This repository trains an ACT policy with
-[Hugging Face LeRobot](https://github.com/huggingface/lerobot) on the ALOHA bimanual transfer-cube
-task in simulation. It then measures five ways of executing ACT's 2-second chunks under two stresses:
-observation latency (0–400 ms) and a mid-episode cube displacement (2–6 cm). There are 16,000 paired
-episodes across two independently trained checkpoints, plus follow-up experiments that
-explain the failure modes.
+ACT, a learned robot policy, predicts 2-second action chunks. This repository compares five ways to execute them when observations arrive late or the target moves mid-plan. In simulation, one ALOHA robot arm hands a cube to the other. Using [Hugging Face LeRobot](https://github.com/huggingface/lerobot), the experiments separately test observation latency (0 to 400 ms) and cube displacement before grasping (2 to 6 cm). They use two models: the official release (this study reproduces its published success rate) and one retrained with the official recipe. Of 21,600 paired episodes, 16,000 form the main grid, 4,800 test ensembling weights, and 800 record joint trajectories to explain failures. A small pilot checks whether disagreement between predictions detects a moved cube.
 
 ![Latency robustness vs reactivity for every execution mode, both checkpoints](results/tradeoff/tradeoff.png)
 
@@ -18,8 +12,7 @@ explain the failure modes.
   success was 71.5% and 80%, respectively. Under nominal conditions, success fell by 11 and 8
   points relative to the default weights. Neither nominal difference survived correction.
   The useful range is narrow: at −0.1 and −0.2, success without latency
-  collapses to 23–25.5% and 1–3%. At −0.2 the arm stalls at about 15% of its normal joint speed, and
-  400 ms of latency revives it.
+  collapses to 23–25.5% and 1–3%. At coefficient −0.2 with a stationary cube and zero latency, the arm moves at 14 to 15% of default ensembling's joint speed. Adding 400 ms of observation latency at the same coefficient brings joint speed and progress toward the cube roughly back to default ensembling levels.
 - **Replanning every 0.5 s** is the only one of the five base modes that recovers from a 6 cm move:
   61.5–68% success, against 18.5–26.5% for full chunks and default ensembling. It pays for this
   with the largest latency penalty (−17 to −20 points at 400 ms).
