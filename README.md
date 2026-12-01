@@ -1,24 +1,30 @@
 # ACT action chunking under delay and disturbance
 
-ACT, a learned robot policy, predicts 2-second action chunks. This repository compares five ways to execute them when observations arrive late or the target moves mid-plan. In simulation, one ALOHA robot arm hands a cube to the other. Using [Hugging Face LeRobot](https://github.com/huggingface/lerobot), the experiments separately test observation latency (0 to 400 ms) and cube displacement before grasping (2 to 6 cm). They use two models: the official release (this study reproduces its published success rate) and one retrained with the official recipe. Of 21,600 paired episodes, 16,000 form the main grid, 4,800 test ensembling weights, and 800 record joint trajectories to explain failures. A small pilot checks whether disagreement between predictions detects a moved cube.
+*Independent study by Diyun Zheng, University of Illinois Urbana-Champaign, fall 2026.*
 
-![Latency robustness vs reactivity for every execution mode, both checkpoints](results/tradeoff/tradeoff.png)
+I compared five ways to execute a two-second movement plan while one simulated robot arm handed a cube to the other. I moved the cube before the grasp in one set of tests and added camera delay in a separate set. Both sets compared the released ACT model and one I retrained with the official recipe.
 
-## Key findings (replicated on both checkpoints)
+When the cube moved 6 cm before the grasp and the camera had no delay, giving newer predictions more weight raised handoff success from 21% to 68% on the retrained model and from 26.5% to 57.5% on the released model. With a stationary cube and no delay, the same change lowered the observed success rates by 8 percentage points on the retrained model and 11 percentage points on the released model. Neither decrease survived correction for multiple comparisons.
 
-- **Temporal ensembling.** After a 6 cm pre-grasp move at zero delay, weighting newer predictions
-  more heavily (coefficient −0.05) raised transfer success from 26.5% to 57.5% on the released
-  checkpoint and from 21% to 68% on the retrained checkpoint. With a stationary cube at 400 ms,
-  success was 71.5% and 80%, respectively. Under nominal conditions, success fell by 11 and 8
-  points relative to the default weights. Neither nominal difference survived correction.
-  The useful range is narrow: at −0.1 and −0.2, success without latency
-  collapses to 23–25.5% and 1–3%. At coefficient −0.2 with a stationary cube and zero latency, the arm moves at 14 to 15% of default ensembling's joint speed. Adding 400 ms of observation latency at the same coefficient brings joint speed and progress toward the cube roughly back to default ensembling levels.
-- **Replanning every 0.5 s** is the only one of the five base modes that recovers from a 6 cm move:
-  61.5–68% success, against 18.5–26.5% for full chunks and default ensembling. It pays for this
-  with the largest latency penalty (−17 to −20 points at 400 ms).
-- **Replanning every 0.2 s** collapses to about 6% success because the arm dithers in place: 40%
-  of full-chunk speed and 10–15% path efficiency. Latency makes it *better*, because time alignment
-  skips the start of each chunk.
+Using [Hugging Face LeRobot](https://github.com/huggingface/lerobot) in ALOHA simulation, the study first reproduced the released model's published success rate, then ran 21,600 paired episodes across observation latency from 0 to 400 ms and pre-grasp cube displacement from 2 to 6 cm (16,000 in the main grid, 4,800 testing ensembling weights, and 800 with logged joint trajectories). A separate 96-episode diagnostic tested whether disagreement between predictions detects a moved cube.
+
+![The same simulated handoff after a 6 cm cube move, run three ways: full chunk, replanning every 0.5 s, and default temporal ensembling](results/video/seed1018_6cm.gif)
+
+*The same episode after a 6 cm cube move, run three ways. From left: full chunk, replanning every 0.5 s, default temporal ensembling.*
+
+## What happened when the cube moved
+
+- **Replanning every 0.5 s.** At zero delay after a 6 cm move, replanning every 0.5 s succeeded in 61.5% of trials on the retrained checkpoint and 68% on the released checkpoint, compared with 18.5% to 26.5% for full chunks and default ensembling.
+- **Recency-weighted temporal ensembling (c = −0.05).** After a 6 cm pre-grasp move at zero delay, weighting newer predictions more heavily raised transfer success from 21% to 68% on the retrained checkpoint and from 26.5% to 57.5% on the released checkpoint. With a stationary cube and no delay, success fell by 8 and 11 percentage points relative to the default weights; neither nominal difference survived multiple-comparison correction.
+- **Stronger recency weights.** The useful range is narrow. With a stationary cube and no delay, success fell to 23% to 25.5% at c = −0.1 and to 1% to 3% at c = −0.2. At c = −0.2, the arm nearly stopped, moving at 14% to 15% of default ensembling's joint speed.
+
+## What happened when the camera view arrived late
+
+- **Replanning every 0.5 s took the largest latency drop.** At 400 ms delay with a stationary cube, success fell by 17 to 20 percentage points (to 54% on the retrained checkpoint and 58% on the released checkpoint).
+- **Recency-weighted ensembling at 400 ms.** At c = −0.05 with a stationary cube and 400 ms delay, success was 80% on the retrained checkpoint and 71.5% on the released checkpoint. Adding 400 ms of delay at c = −0.2 brought joint speed and progress toward the cube roughly back to default ensembling levels.
+- **Replanning every 0.2 s.** With a stationary cube and no delay, the arm repeatedly reversed direction, and success collapsed to 6% on the retrained checkpoint and 6.5% on the released checkpoint (40% of full-chunk speed and 10% to 15% path efficiency). At 200 ms delay, success rose to 26.5% on the retrained checkpoint and 20.5% on the released checkpoint. The delayed runs also skipped the first ten actions of each plan, so this comparison cannot isolate the effect of an older camera view.
+
+## Selected results
 
 | Mode | Nominal | 400 ms latency | 6 cm displacement |
 |---|---|---|---|
@@ -28,22 +34,22 @@ ACT, a learned robot policy, predicts 2-second action chunks. This repository co
 | Replan every 10 steps (0.2 s) | 6 / 6.5% | 12 / 15% | 3.5 / 6.5% |
 | Temporal ensembling, recency-weighted (c = −0.05) | 66.5 / 60% | **80 / 71.5%** | **68 / 57.5%** |
 
-*Each cell: our checkpoint / the official LeRobot checkpoint, 200 paired seeds.*
+*Each cell: the retrained checkpoint / the released checkpoint, 200 paired seeds.*
 
-![Same episode, cube moved 6 cm: only replanning every 0.5 s recovers](results/video/seed1018_6cm.gif)
+![Latency robustness vs reactivity for every execution mode, both checkpoints](results/tradeoff/tradeoff.png)
 
 All 35 paired tests behind these claims were corrected together for multiple comparisons
 ([results/stats/multiple_comparisons.md](results/stats/multiple_comparisons.md)). The writeup
 says where a claim does not survive the correction.
 
-The one-page writeup, [WRITEUP.md](WRITEUP.md), covers the method, statistics, failure analysis
-and limitations. [DEVLOG.md](DEVLOG.md) records every decision, command and piece of evidence in
+The study report, [WRITEUP.md](WRITEUP.md), covers the method, statistics, failure analysis,
+and limitations. [DEVLOG.md](DEVLOG.md) records every decision, command, and piece of evidence in
 order.
 
 ![Success vs cube displacement](results/core/both/displacement.png)
 ![Success vs observation latency](results/core/both/delay.png)
 
-A [paired prediction-disagreement pilot](results/disagreement/README.md) tests whether ACT can detect a moved cube from its own predictions. Disagreement typically rose when the move became visible, but ordinary reaches also produced large peaks. The calibrated absolute threshold detected 0/16 held-out moves on each checkpoint.
+A [paired prediction-disagreement pilot](results/disagreement/README.md) tests whether ACT can detect a moved cube from its own predictions. Disagreement typically rose when the move became visible, but ordinary reaches also produced large peaks. On each checkpoint, the calibrated threshold detected none of the 16 test moves within 400 ms. Those moves were not used for calibration.
 
 ## Baseline
 
